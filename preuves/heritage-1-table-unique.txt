@@ -1,0 +1,62 @@
+-- Héritage, stratégie 1 : une seule table pour toute la hiérarchie (Paiement, PaiementCarte, PaiementVirement).
+-- À lancer avec psql -f : les erreurs sont voulues.
+DROP SCHEMA IF EXISTS h1 CASCADE;
+NOTICE:  schema "h1" does not exist, skipping
+DROP SCHEMA
+CREATE SCHEMA h1;
+CREATE SCHEMA
+SET search_path TO h1;
+SET
+CREATE TABLE commande (numero VARCHAR(20) PRIMARY KEY);
+CREATE TABLE
+CREATE TABLE paiement (
+    id_paiement   INTEGER PRIMARY KEY,
+    montant       NUMERIC(10, 2) NOT NULL,
+    date_paie     DATE NOT NULL,
+    type          VARCHAR(8) NOT NULL CHECK (type IN ('CARTE', 'VIREMENT')),
+    numero_carte  VARCHAR(19),          -- seulement pour les cartes : forcément NULL autorisé
+    iban          VARCHAR(34),          -- seulement pour les virements : forcément NULL autorisé
+    numero        VARCHAR(20) NOT NULL UNIQUE REFERENCES commande (numero)
+);
+CREATE TABLE
+INSERT INTO commande VALUES ('C-001'), ('C-002');
+INSERT 0 2
+-- GIVEN une seule table, sans autre contrainte
+-- WHEN on enregistre un paiement par carte sans numéro de carte, et avec un IBAN
+INSERT INTO paiement VALUES (1, 21.90, '2026-12-01', 'CARTE', NULL, 'FR76 3000 6000 0112 3456 7890 189', 'C-001');
+INSERT 0 1
+-- THEN il est accepté
+SELECT id_paiement, type, numero_carte, iban FROM paiement;
+ id_paiement | type  | numero_carte |               iban                
+-------------+-------+--------------+-----------------------------------
+           1 | CARTE |              | FR76 3000 6000 0112 3456 7890 189
+(1 row)
+
+-- WHEN un deuxième paiement pour la même commande
+INSERT INTO paiement VALUES (2, 21.90, '2026-12-02', 'VIREMENT', NULL, 'FR76 1111', 'C-001');
+ERROR:  duplicate key value violates unique constraint "paiement_numero_key"
+DETAIL:  Key (numero)=(C-001) already exists.
+-- THEN il est refusé : la règle 0..1 tient
+-- Correction : une contrainte CHECK par type.
+DELETE FROM paiement;
+DELETE 1
+ALTER TABLE paiement ADD CONSTRAINT champs_selon_type CHECK (
+    (type = 'CARTE'    AND numero_carte IS NOT NULL AND iban IS NULL) OR
+    (type = 'VIREMENT' AND iban IS NOT NULL AND numero_carte IS NULL));
+ALTER TABLE
+-- GIVEN la contrainte champs_selon_type
+-- WHEN on refait le paiement par carte sans numéro de carte, et avec un IBAN
+INSERT INTO paiement VALUES (1, 21.90, '2026-12-01', 'CARTE', NULL, 'FR76 3000 6000 0112 3456 7890 189', 'C-001');
+ERROR:  new row for relation "paiement" violates check constraint "champs_selon_type"
+DETAIL:  Failing row contains (1, 21.90, 2026-12-01, CARTE, null, FR76 3000 6000 0112 3456 7890 189, C-001).
+-- THEN il est refusé
+-- WHEN on enregistre un paiement par carte correct
+INSERT INTO paiement VALUES (1, 21.90, '2026-12-01', 'CARTE', '4970 **** **** 1234', NULL, 'C-001');
+INSERT 0 1
+-- THEN il est accepté
+SELECT id_paiement, type, numero_carte, iban FROM paiement;
+ id_paiement | type  |    numero_carte     | iban 
+-------------+-------+---------------------+------
+           1 | CARTE | 4970 **** **** 1234 | 
+(1 row)
+
